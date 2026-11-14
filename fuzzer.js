@@ -329,7 +329,8 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
   var ctypeEl      = opts.contentType;     // <select> content-type
   var bodyEl       = opts.body;            // request body textarea (§§)
   var cookieEl     = opts.cookie;          // Cookie header textarea (§§)
-  var btnLoadCookies = opts.btnLoadCookies; // prefill Cookie from active tab
+  var requestHeadersEl = opts.requestHeaders; // additional request headers
+  var btnDetectRequest = opts.btnDetectRequest; // detect browser cookies and captured headers
   var btnLoadCapture = opts.btnLoadCapture; // pull last auto-captured POST
   var captureEl    = opts.capture;         // in-Intruder Auto-capture toggle
   var urlencodeEl  = opts.urlencode;       // checkbox: URL-encode payloads
@@ -715,7 +716,7 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
     return { vectors: vectors };
   }
 
-  function sendReq(method, url, contentType, data, cookie) {
+  function sendReq(method, url, contentType, data, cookie, headers) {
     return new Promise(function (resolve) {
       chrome.runtime.sendMessage({
         type: 'fuzz_post_request',
@@ -724,6 +725,7 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
         contentType: contentType,
         data: data,
         cookie: cookie || '',
+        headers: headers || {},
         timeout: window.KHackBar.Config.REQUEST_TIMEOUT
       }, function (response) {
         if (chrome.runtime.lastError) {
@@ -798,15 +800,25 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
     // This is what closes the gap with Burp: instead of one-at-a-time with a
     // fixed 300ms pause, run up to N requests in flight at once.
     var hasCookie = !!(parsed.cookieTemplate && parsed.cookieTemplate.trim());
+    var requestHeaders = {};
+    if (requestHeadersEl) {
+      requestHeadersEl.value.split(/\r?\n/).forEach(function (line) {
+        var separator = line.indexOf(':');
+        if (separator <= 0) return;
+        var name = line.slice(0, separator).trim();
+        var value = line.slice(separator + 1).trim();
+        if (name) requestHeaders[name] = value;
+      });
+    }
+    var hasTemporaryHeaders = hasCookie || Object.keys(requestHeaders).length > 0;
     var concurrency = clampInt(threadsEl && threadsEl.value, 10, 1, 50);
-    // Cookie injection uses a single shared declarativeNetRequest rule per
-    // request, which concurrent requests would clobber — so force sequential
-    // when a Cookie position is in play (correctness over speed).
-    if (hasCookie) concurrency = 1;
+    // Temporary headers use one shared declarativeNetRequest rule, so keep
+    // requests sequential when cookies or extra headers are in play.
+    if (hasTemporaryHeaders) concurrency = 1;
     var delay = clampInt(delayEl && delayEl.value, 0, 0, 60000);
 
     window.KHackBar.UI.setText(status, '[+] ' + modeName + ' started — ' + vectors.length +
-      ' request(s), ' + concurrency + ' thread(s)' + (hasCookie ? ' (cookie mode → sequential)' : '') +
+      ' request(s), ' + concurrency + ' thread(s)' + (hasTemporaryHeaders ? ' (temporary headers → sequential)' : '') +
       (delay ? ', ' + delay + 'ms delay' : '') + '...');
     logAudit('intruder_start', probeUrlFor(parsed), modeName + ': ' + vectors.length + ' requests, conc=' + concurrency);
 
@@ -867,7 +879,7 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
         var finalCookie = hasCookie ? fillTemplate(parsed.cookieTemplate, vec.rendered) : '';
 
         try {
-          var resp = await sendReq(parsed.method, finalUrl, contentType, finalBody, finalCookie);
+          var resp = await sendReq(parsed.method, finalUrl, contentType, finalBody, finalCookie, requestHeaders);
           applyResp(rec, resp);
         } catch (err) {
           rec.stSpan.textContent = ' [Error: ' + err.message + ']';
@@ -1048,34 +1060,75 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
       window.KHackBar.UI.setText(status, '[+] Cleared all § markers.');
     };
   }
-  // "Load tab cookies": prefill the Cookie field with the live cookies for the
-  // target URL (or the active tab) as `name=value; name2=value2`, ready to wrap
-  // a value with §§ and fuzz it.
-  if (btnLoadCookies && cookieEl) {
-    btnLoadCookies.onclick = function () {
-      function fill(url) {
-        chrome.cookies.getAll({ url: url }, function (cookies) {
-          if (chrome.runtime.lastError) {
-            window.KHackBar.UI.setText(status, '[!] Cookie read error: ' + chrome.runtime.lastError.message);
-            return;
-          }
-          if (!cookies || !cookies.length) {
-            window.KHackBar.UI.setText(status, '[!] No cookies found for ' + url);
-            return;
-          }
-          cookieEl.value = cookies.map(function (c) { return c.name + '=' + c.value; }).join('; ');
-          window.KHackBar.UI.setText(status, '[+] Loaded ' + cookies.length + ' cookie(s). Wrap a value with §§ (or use Add § position) to fuzz it.');
-        });
+  // Detect target cookies and the latest captured request headers for the same
+  // origin and path. Header history remains opt-in because it can contain
+  // credentials; this action never enables capture implicitly.
+  if (btnDetectRequest && cookieEl) {
+    btnDetectRequest.onclick = function () {
+      var target;
+      try {
+        target = new URL(urlEl.value.replace(/§/g, '').trim());
+        if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new Error('Use an HTTP or HTTPS target URL.');
+      } catch (err) {
+        window.KHackBar.UI.setText(status, '[!] ' + (err.message || 'Enter a valid target URL first.'));
+        return;
       }
-      var u = urlEl.value.trim();
-      if (/^https?:\/\//i.test(u)) {
-        fill(u);
-      } else {
-        chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-          if (tabs && tabs[0] && tabs[0].url) fill(tabs[0].url);
-          else window.KHackBar.UI.setText(status, '[!] Enter a target URL first.');
+
+      chrome.cookies.getAll({ url: target.href }, function (cookies) {
+        var cookieError = chrome.runtime.lastError && chrome.runtime.lastError.message;
+        chrome.storage.local.get(['request_header_logs'], function (stored) {
+          var endpoint = target.origin + target.pathname;
+          var entries = (stored && stored.request_header_logs) || [];
+          var match = null;
+          for (var i = entries.length - 1; i >= 0; i--) {
+            try {
+              var entryUrl = new URL(entries[i].url);
+              if (entryUrl.origin + entryUrl.pathname === endpoint) { match = entries[i]; break; }
+            } catch (e) {}
+          }
+
+          var headers = match && Array.isArray(match.headers) ? match.headers : [];
+          var capturedCookie = headers.filter(function (header) {
+            return header.name && header.name.toLowerCase() === 'cookie';
+          })[0];
+          var customHeaderCount = 0;
+          if (capturedCookie && capturedCookie.value) {
+            cookieEl.value = capturedCookie.value;
+          } else if (!cookieError && cookies && cookies.length) {
+            cookieEl.value = cookies.map(function (cookie) { return cookie.name + '=' + cookie.value; }).join('; ');
+          }
+
+          if (requestHeadersEl) {
+            var blocked = /^(accept-encoding|connection|content-length|host|te|trailer|transfer-encoding|upgrade|via)$/i;
+            var customHeaders = headers.filter(function (header) {
+              var name = (header.name || '').toLowerCase();
+              return name && name !== 'cookie' && name !== 'content-type' &&
+                !blocked.test(name) && !name.startsWith('sec-') && typeof header.value === 'string';
+            });
+            customHeaderCount = customHeaders.length;
+            requestHeadersEl.value = customHeaders.map(function (header) {
+              return header.name + ': ' + header.value;
+            }).join('\n');
+          }
+
+          var contentTypeHeader = headers.filter(function (header) {
+            return header.name && header.name.toLowerCase() === 'content-type' && header.value;
+          })[0];
+          if (contentTypeHeader && ctypeEl) {
+            var baseType = contentTypeHeader.value.split(';')[0].trim().toLowerCase();
+            for (var option = 0; option < ctypeEl.options.length; option++) {
+              if (ctypeEl.options[option].value === baseType) { ctypeEl.value = baseType; break; }
+            }
+          }
+
+          var cookieCount = capturedCookie && capturedCookie.value
+            ? 1 : ((!cookieError && cookies) ? cookies.length : 0);
+          var headerNote = match ? (customHeaderCount + ' captured header(s) loaded') : 'no matching captured headers; enable Request Header History and make a request first';
+          window.KHackBar.UI.setText(status,
+            '[+] Auto-detected ' + cookieCount + ' cookie(s); ' + headerNote + '.' +
+            (cookieError ? ' Cookie access failed: ' + cookieError : ''));
         });
-      }
+      });
     };
   }
 

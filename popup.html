@@ -603,9 +603,13 @@
 
   <div style="display:flex; align-items:center; gap:6px; width:100%; margin-bottom:4px;">
     <span style="font-size:10px; color:#ef4444;">Cookie header (optional) — mark positions with §§:</span>
-    <button id="btn_intruder_loadcookies" class="small-btn" style="font-size:9px; margin-left:auto; flex:0 0 auto;">Load tab cookies</button>
+    <button id="btn_intruder_detect_request" class="small-btn" style="font-size:9px; margin-left:auto; flex:0 0 auto;" title="Load browser cookies and the latest matching captured request headers">Auto-detect</button>
   </div>
   <textarea id="intruder_cookie" placeholder="session=§abc123§; role=admin" style="width:100%; height:56px; background:#0a0a0a; color:#22c55e; border:1px solid #3f3f3f; padding:7px; border-radius:4px; font-size:14px; line-height:1.5; outline:none; font-family:inherit; resize:vertical; margin-bottom:6px;"></textarea>
+
+  <div style="width:100%; margin-bottom:4px; font-size:10px; color:#ef4444;">Additional request headers (optional):</div>
+  <textarea id="intruder_headers" placeholder="Authorization: Bearer token&#10;X-Custom-Header: value" style="width:100%; height:58px; background:#0a0a0a; color:#22c55e; border:1px solid #3f3f3f; padding:7px; border-radius:4px; font-size:11px; line-height:1.4; outline:none; font-family:inherit; resize:vertical; margin-bottom:6px;"></textarea>
+  <div style="width:100%; margin:-3px 0 6px; font-size:9px; color:#a3a3a3;">Auto-detect reads cookies for the target URL. Header detection uses Request Header History; enable it in HEADERS and make a request to the same endpoint first.</div>
 
   <!-- Generate CSRF PoC (Burp-style) -->
   <div style="display:flex; align-items:center; gap:6px; width:100%; margin-bottom:6px; flex-wrap:wrap;">

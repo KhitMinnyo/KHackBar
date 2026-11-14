@@ -1,5 +1,21 @@
+const FUZZ_TEMP_HEADER_RULE_ID = 900001;
+
+function clearStaleIntruderHeaderRules() {
+  return Promise.all([
+    chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [FUZZ_TEMP_HEADER_RULE_ID],
+      addRules: []
+    }),
+    chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [FUZZ_TEMP_HEADER_RULE_ID],
+      addRules: []
+    })
+  ]).catch((error) => console.warn('KHackBar: could not clear a stale Intruder header rule', error));
+}
+
 // Side panel behavior on install
 chrome.runtime.onInstalled.addListener(() => {
+  clearStaleIntruderHeaderRules();
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
     .catch((error) => console.error(error));
 
@@ -37,6 +53,10 @@ chrome.runtime.onInstalled.addListener(() => {
     title: 'Base64 Decode',
     contexts: ['editable']
   });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  clearStaleIntruderHeaderRules();
 });
 
 chrome.action.onClicked.addListener((tab) => {
@@ -296,7 +316,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const timeoutMs = message.timeout || 30000;
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    fetch(message.url, { method: 'GET', signal: controller.signal })
+    fetchWithTempHeaderBarrier(message.url, { method: 'GET', signal: controller.signal })
       .then(async (response) => {
         clearTimeout(timeoutId);
         const responseText = await response.text();
@@ -323,13 +343,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // and (for POST) send a body + Content-Type. Routed through the background
   // worker so the extension's host_permissions handle cross-origin reliably.
   //
-  // Cookie injection: fetch() cannot set the forbidden `Cookie` header, so
-  // when message.cookie is provided we install a temporary declarativeNetRequest
-  // rule that sets the Cookie header for exactly this request URL, fetch, then
-  // remove the rule. This gives the target the injected cookie verbatim without
-  // touching the user's real cookie jar.
+  // Fetch cannot set the forbidden Cookie header, and detected custom headers
+  // must be scoped to one request. Temporary DNR rules are restricted to this
+  // exact URL and the extension initiator, then removed after the fetch.
   if (message.type === 'fuzz_post_request') {
-    runIntruderRequest(message).then(sendResponse);
+    runIntruderRequest(message)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ success: false, error: err.message || 'Intruder request failed.' }));
     return true; // keep channel open for async sendResponse
   }
 });
@@ -365,7 +385,7 @@ async function runSimplePost(message) {
   }
 
   try {
-    const response = await fetch(url, init);
+    const response = await fetchWithTempHeaderBarrier(url, init);
     clearTimeout(timeoutId);
     const responseText = await response.text();
     // Include a capped copy of the body so the panel can show the response and
@@ -429,7 +449,7 @@ async function runApiRequest(message) {
   if (Object.keys(headers).length) init.headers = headers;
 
   try {
-    const response = await fetch(url, init);
+    const response = await fetchWithTempHeaderBarrier(url, init);
     clearTimeout(timeoutId);
     const responseText = await response.text();
     const BODY_CAP = 512 * 1024;
@@ -454,31 +474,85 @@ async function runApiRequest(message) {
   }
 }
 
-// Reserved DNR rule id for the Intruder's per-request Cookie injection.
-const FUZZ_COOKIE_RULE_ID = 900001;
+let intruderTempHeaderQueue = Promise.resolve();
+let intruderTempHeaderOperations = 0;
+
+function fetchWithTempHeaderBarrier(url, init) {
+  if (intruderTempHeaderOperations > 0) {
+    return intruderTempHeaderQueue.then(() => fetchWithTempHeaderBarrier(url, init));
+  }
+  return fetch(url, init);
+}
 
 async function runIntruderRequest(message) {
   const method = (message.method || 'POST').toUpperCase();
   const timeoutMs = message.timeout || 30000;
   const hasCookie = message.cookie != null && message.cookie !== '';
+  const extraHeaders = [];
+  const blockedHeaders = /^(accept-encoding|connection|content-length|host|te|trailer|transfer-encoding|upgrade|via)$/i;
+  if (message.headers && typeof message.headers === 'object') {
+    for (const name of Object.keys(message.headers)) {
+      const value = String(message.headers[name]);
+      if (name.toLowerCase() === 'cookie' || name.toLowerCase() === 'content-type') continue;
+      if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || /[\r\n]/.test(value)) {
+        return { success: false, error: 'An extra request header has an invalid name or value.' };
+      }
+      if (blockedHeaders.test(name) || name.toLowerCase().startsWith('sec-')) continue;
+      extraHeaders.push({ header: name, operation: 'set', value: value });
+    }
+  }
+  const hasTemporaryHeaders = hasCookie || extraHeaders.length > 0;
   let ruleInstalled = false;
+  let releaseTempHeaderRequest;
+
+  // A single reserved DNR rule is shared by all extension windows. Serialize
+  // requests that use temporary headers so one run cannot replace or remove
+  // another run's headers.
+  if (hasTemporaryHeaders) {
+    const previousRequest = intruderTempHeaderQueue;
+    intruderTempHeaderOperations++;
+    intruderTempHeaderQueue = new Promise((resolve) => {
+      releaseTempHeaderRequest = () => {
+        intruderTempHeaderOperations--;
+        resolve();
+      };
+    });
+    await previousRequest;
+  }
 
   try {
-    if (hasCookie) {
+    if (hasTemporaryHeaders) {
+      let requestUrl;
+      try {
+        requestUrl = new URL(message.url);
+      } catch (e) {
+        return { success: false, error: 'Temporary header injection requires a valid HTTP or HTTPS URL.' };
+      }
+      if (requestUrl.protocol !== 'http:' && requestUrl.protocol !== 'https:') {
+        return { success: false, error: 'Temporary header injection requires an HTTP or HTTPS URL.' };
+      }
+      requestUrl.hash = '';
+      const exactUrlPattern = '^' + requestUrl.href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
+      const requestHeaders = extraHeaders.slice();
+      if (hasCookie) {
+        requestHeaders.push({ header: 'cookie', operation: 'set', value: message.cookie });
+      }
+
       // updateDynamicRules resolves only once the rule is actually applied,
       // so the immediately following fetch is guaranteed to carry the header.
-      await chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds: [FUZZ_COOKIE_RULE_ID],
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [FUZZ_TEMP_HEADER_RULE_ID],
         addRules: [{
-          id: FUZZ_COOKIE_RULE_ID,
+          id: FUZZ_TEMP_HEADER_RULE_ID,
           priority: 100,
           action: {
             type: 'modifyHeaders',
-            requestHeaders: [{ header: 'cookie', operation: 'set', value: message.cookie }]
+            requestHeaders: requestHeaders
           },
           condition: {
-            urlFilter: message.url,
-            resourceTypes: ['main_frame', 'sub_frame', 'xmlhttprequest', 'other', 'script', 'stylesheet']
+            regexFilter: exactUrlPattern,
+            initiatorDomains: [chrome.runtime.id],
+            resourceTypes: ['xmlhttprequest']
           }
         }]
       });
@@ -504,7 +578,9 @@ async function runIntruderRequest(message) {
       }
 
       try {
-        const response = await fetch(message.url, init);
+        const response = await (hasTemporaryHeaders
+          ? fetch(message.url, init)
+          : fetchWithTempHeaderBarrier(message.url, init));
         clearTimeout(timeoutId);
         const responseText = await response.text();
         return {
@@ -541,12 +617,13 @@ async function runIntruderRequest(message) {
   } finally {
     if (ruleInstalled) {
       try {
-        await chrome.declarativeNetRequest.updateDynamicRules({
-          removeRuleIds: [FUZZ_COOKIE_RULE_ID],
+        await chrome.declarativeNetRequest.updateSessionRules({
+          removeRuleIds: [FUZZ_TEMP_HEADER_RULE_ID],
           addRules: []
         });
       } catch (e) { /* best-effort cleanup */ }
     }
+    if (releaseTempHeaderRequest) releaseTempHeaderRequest();
   }
 }
 
@@ -556,7 +633,7 @@ async function runIntruderRequest(message) {
 async function clearHeaderRules() {
   const existingRules = await chrome.declarativeNetRequest.getDynamicRules();
   const idsToRemove = existingRules
-    .filter(r => r.id >= 1000) // use id >= 1000 for our custom rules
+    .filter(r => r.id >= 1000 && r.id !== FUZZ_TEMP_HEADER_RULE_ID) // preserve the separately managed Intruder header rule
     .map(r => r.id);
   if (idsToRemove.length > 0) {
     await chrome.declarativeNetRequest.updateDynamicRules({
@@ -812,6 +889,7 @@ const TRAFFIC_LOG_MAX_ENTRIES = 300;
 const TRAFFIC_BODY_MAX_ENTRY_CHARS = 8192;
 const REQUEST_HEADER_LOG_MAX_ENTRIES = 100;
 let requestHeaderLogWriteQueue = Promise.resolve();
+let trafficLogWriteQueue = Promise.resolve();
 
 function appendRequestHeaderLogEntry(entry) {
   requestHeaderLogWriteQueue = requestHeaderLogWriteQueue.catch(() => {}).then(() => new Promise((resolve) => {
@@ -828,13 +906,15 @@ function appendRequestHeaderLogEntry(entry) {
 }
 
 function appendTrafficLogEntry(entry) {
-  chrome.storage.local.get(['traffic_logs'], (res) => {
-    const logs = (res && res.traffic_logs) || [];
-    logs.push(entry);
-    chrome.storage.local.set({
-      traffic_logs: logs.length > TRAFFIC_LOG_MAX_ENTRIES
-        ? logs.slice(logs.length - TRAFFIC_LOG_MAX_ENTRIES)
-        : logs
+  trafficLogWriteQueue = trafficLogWriteQueue.catch(() => {}).then(() => new Promise((resolve) => {
+    chrome.storage.local.get(['traffic_logs'], (res) => {
+      const logs = (res && res.traffic_logs) || [];
+      logs.push(entry);
+      chrome.storage.local.set({
+        traffic_logs: logs.length > TRAFFIC_LOG_MAX_ENTRIES
+          ? logs.slice(logs.length - TRAFFIC_LOG_MAX_ENTRIES)
+          : logs
+      }, resolve);
     });
-  });
+  }));
 }

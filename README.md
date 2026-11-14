@@ -1,14 +1,19 @@
 # 🎯 KHackBar — The Ultimate Web Security Auditor's Sidekick
 
-> **Built on Manifest V3** • Red Team Ready • Lightweight & Professional • **v2.11 Pro**
+> **Built on Manifest V3** • Red Team Ready • Lightweight & Professional • **v3.0 Pro**
 
-> 📄 Full version history: [CHANGELOG.md](CHANGELOG.md) — current release: **v2.11** (Intruder: "Load file" now accepts wordlists up to 200 MB, and the attack-size safety cap is raised to 200,000 requests)
+> 📄 Full version history: [CHANGELOG.md](CHANGELOG.md) — current release: **v3.0**
 
 **KHackBar** is a modular, side-panel-based web security testing extension for Google Chrome. Designed for penetration testers, bug bounty hunters, and security researchers, it provides a comprehensive arsenal of payloads, encoders, request modifiers, and cookie manipulation tools — all within a sleek Red Team-themed interface. The extension follows a modular architecture where feature-specific logic is split into dedicated files, keeping the codebase maintainable and reducing the risk of large single-file bugs.
 
 ---
 
 ## 🔥 Key Features
+
+### 🛡️ Safer Traffic Logging and Intruder Cookie Injection
+- Traffic-log entries are serialized before storage writes so concurrent requests do not overwrite each other's entries.
+- Intruder temporary headers use a session-scoped rule restricted to the exact HTTP(S) request URL and KHackBar-originated XHRs. Requests using temporary headers are serialized across extension windows, other background requests wait until the temporary rule is removed, and stale rules are cleared on startup/update.
+- Intruder's **Auto-detect** loads cookies for the entered target URL and the latest matching request's additional headers from Request Header History. Header history remains opt-in because it can contain credentials.
 
 ### 📦 Advanced Payload Library
 Categorized payloads for rapid injection testing across multiple attack vectors:
@@ -60,6 +65,20 @@ Built-in encoding/decoding tools that transform the **selected text** in the URL
 - **Reverse**
 
 ---
+
+## 🆕 What's New in v3.0
+
+### 🔒 Scoped Intruder cookie injection
+The temporary header rule is session-scoped and matches only the exact HTTP(S) URL being tested and requests initiated by KHackBar. Requests using temporary headers are serialized across extension windows; other KHackBar background requests wait until the temporary rule is removed. Stale rules are cleared on startup/update, and clearing custom header rules does not remove the Intruder rule.
+
+### 🍪 Auto-detect cookies and request headers
+Intruder's **Auto-detect** button reads browser cookies for the target URL. It also loads the latest captured request headers for the same origin and path, excluding browser-managed headers. Detected additional headers are applied only to the exact Intruder request. Request Header History must first be enabled in **HEADERS**, and a matching request must have been made; auto-detect does not enable sensitive capture.
+
+### 🧾 Reliable traffic log writes
+Traffic-log storage updates are serialized, preventing simultaneous fetch/XHR captures from overwriting entries.
+
+### 🧹 Updated platform and privacy requirements
+Chrome 114 or newer is required for the Side Panel and MAIN-world content script APIs. Request-header history is opt-in and can contain sensitive Cookie and Authorization values. API Traffic Log entries may also include readable request bodies, up to 8 KB per entry.
 
 ## 🆕 What's New in v2.11
 
@@ -226,7 +245,7 @@ On completion the Intruder finds the most common response length and highlights 
 One click turns the Intruder's URL + body + method + content-type into a self-submitting HTML page (Burp-style). Form-urlencoded / multipart requests become an auto-submitting `<form>`; JSON/raw bodies become a credentialed `fetch()` PoC. **Copy**, **Download .html**, or **Open in new tab**.
 
 ### 🎣 Reliable POST auto-capture → Intruder
-POST auto-capture is now done by **in-page content scripts** (native `<form>` submissions, `fetch`/`XHR`, and programmatic `form.submit()` for ASP.NET `__doPostBack`), so it no longer misses logins when the MV3 service worker is asleep. Capture auto-enables while the panel is open, and a **⬇ Load captured POST** button drops the captured request straight into the Intruder.
+POST auto-capture is handled by **in-page content scripts** (native `<form>` submissions, `fetch`/`XHR`, and programmatic `form.submit()` for ASP.NET `__doPostBack`), so it no longer misses logins when the MV3 service worker is asleep. Enable the opt-in capture toggle, then use **⬇ Load captured POST** to drop the captured request straight into the Intruder.
 
 ### 🧬 Fingerprint-driven SSTI panel
 The **SSTI** tab now walks you through detection → identification → exploitation: fire a detection probe (`{{7*7}}`, `${7*7}`, `<%= 7*7 %>`, `#{7*7}`, `@(7*7)`, or a polyglot), match the response against a built-in **fingerprint table** (e.g. `{{7*'7'}}` → `7777777` = Jinja2 vs `49` = Twig; `${7*7}` = FreeMarker/EL; `<%= 7*7 %>` = ERB/EJS; `@(7*7)` = Razor), then use that engine's section (Jinja2, Twig, FreeMarker, Velocity, Smarty, ERB, Mako, Node) for config-read and RCE.
@@ -248,11 +267,11 @@ The encoder bar (URL, Hex, Base64, HTML, 2×URL, Unicode, Reverse and their deco
 ## 🆕 What's New in v1.8
 
 ### 🎣 POST Capture (Burp-style auto-fill)
-Check **🔴 Auto-capture POST from active tab** below the POST fields, then just use the site normally (e.g. log in) — the exact request shows up automatically:
+Enable **🔴 Auto-capture POST from active tab** below the POST fields, then use the site normally (e.g. log in) — the exact request shows up automatically:
 - Watches POST requests from the active tab only (form submissions and fetch/XHR calls), via read-only `webRequest` observation — it never blocks, delays, or modifies the real request
 - Auto-fills the URL, POST data, and (where recognizable) the content-type dropdown
 - The last capture is saved, so **Load last capture** can restore it even if the panel was closed when it happened
-- Turn the toggle off when you don't need it — capture only runs while enabled
+- Saved and relayed POST data is gated by this opt-in. Page instrumentation is installed on matched pages so it can observe fetch/XHR calls when capture is enabled.
 
 ### 🛡️ Rebuilt WAF Bypass Panel
 The **WAF-BYPASS** tab no longer just inserts fixed strings — it now wraps whatever text you select in the URL box:
@@ -393,7 +412,7 @@ Click the puzzle piece icon (Extensions menu) in the Chrome toolbar, find **KHac
 
 | Requirement | Details |
 |-------------|---------|
-| **Browser** | Google Chrome (v88+ recommended) |
+| **Browser** | Google Chrome 114 or newer |
 | **Manifest** | Manifest V3 |
 | **Permissions** | `tabs`, `scripting`, `sidePanel`, `storage`, `cookies`, `declarativeNetRequest`, `contextMenus`, `webRequest` |
 | **Permissions** | `sidePanel` — to operate within Chrome's Side Panel UI |

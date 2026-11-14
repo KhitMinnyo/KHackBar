@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0] — 2026-11-09
+
+### Fixed
+- Serialize API Traffic Log storage appends so concurrent request captures do not overwrite one another.
+- Restrict Intruder's session-scoped temporary headers to the exact HTTP(S) URL and KHackBar-originated XHR requests.
+- Serialize Intruder requests that use temporary headers across extension windows, hold other KHackBar background requests until the temporary rule is removed, and clear stale rules on startup/update.
+
+### Changed
+- Align the extension and package versions at 3.0.
+- Update the documented minimum Chrome version and clarify capture/privacy behavior.
+- Add Intruder auto-detection for target cookies and opt-in captured request headers; detected additional headers are scoped to the exact Intruder request.
+
+---
+
 ## [2.11] — 2026-09-12
 
 ### Changed

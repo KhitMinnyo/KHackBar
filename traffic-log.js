@@ -2,8 +2,8 @@
 // traffic-log.js - API traffic log read/clear (Settings panel)
 // ============================================================
 // Read/clear side ONLY for the capped `traffic_logs` list that
-// background.js's webRequest listener writes into (see the "API Traffic
-// Log" section near the end of background.js). There is deliberately no
+// background.js's captured_traffic_from_page message handler writes into
+// (see the "API Traffic Log" section near the end of background.js). There is deliberately no
 // logEvent()-style write function here, unlike audit.js: the only writer
 // is background.js's service worker, which cannot load this file — a
 // service worker has no `window` global, so the `window.KHackBar.TrafficLog
