@@ -1006,6 +1006,11 @@ document.addEventListener('DOMContentLoaded', function () {
       btnSortGroup: document.getElementById('btn_intruder_sort_group'),
       btnSortStatus: document.getElementById('btn_intruder_sort_status'),
       btnSortIdx: document.getElementById('btn_intruder_sort_idx'),
+      minLen: document.getElementById('intruder_min_len'),
+      maxLen: document.getElementById('intruder_max_len'),
+      btnFilterApply: document.getElementById('btn_intruder_filter_apply'),
+      btnFilterReset: document.getElementById('btn_intruder_filter_reset'),
+      hideBaseline: document.getElementById('intruder_hide_baseline'),
       status: status,
       logAudit: logAudit
     });

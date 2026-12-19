@@ -322,6 +322,23 @@ window.KHackBar.Fuzzer.MARKER = MARKER;
 window.KHackBar.Fuzzer.parseMarked = parseMarked;
 window.KHackBar.Fuzzer.fillTemplate = fillTemplate;
 
+// ---- Response-size filter predicate ----
+// Pure, DOM-free decision function used by the Intruder result list: given a
+// response length (bytes) and a filter object { min, max, hideBaseline,
+// baseline }, should this row be shown? Records with an unknown length
+// (errored or timed-out requests) are always kept, so a size filter never
+// silently hides a failure. Hoisted out here so it is unit-testable without
+// a DOM, exactly like parseMarked/fillTemplate.
+function passesLengthFilter(length, filter) {
+  filter = filter || {};
+  if (length == null) return true;
+  if (filter.hideBaseline && filter.baseline != null && length === filter.baseline) return false;
+  if (filter.min != null && length < filter.min) return false;
+  if (filter.max != null && length > filter.max) return false;
+  return true;
+}
+window.KHackBar.Fuzzer.passesLengthFilter = passesLengthFilter;
+
 window.KHackBar.Fuzzer.initIntruder = function (opts) {
   var attackTypeEl = opts.attackType;      // <select> sniper | cluster
   var methodEl     = opts.method;          // <select> GET | POST
@@ -355,11 +372,20 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
   var btnSortStatus = opts.btnSortStatus;
   var btnSortIdx   = opts.btnSortIdx;
   var btnSortGroup = opts.btnSortGroup;
+  // Response-size filter controls (hide rows by byte range / baseline size).
+  var minLenEl       = opts.minLen;
+  var maxLenEl       = opts.maxLen;
+  var btnFilterApply = opts.btnFilterApply;
+  var btnFilterReset = opts.btnFilterReset;
+  var hideBaselineEl = opts.hideBaseline;
   var status       = opts.status;
   var logAudit     = opts.logAudit || function () {};
 
   // Per-run result records, used for outlier highlighting and re-sorting.
   var records = []; // { idx, label, status, length, row, markSpan }
+  // Most common response length (the "baseline") of the current run. Used by
+  // the "Hide baseline size" filter; null until a run produces responses.
+  var baselineLen = null;
 
   if (!attackTypeEl || !urlEl || !bodyEl || !btnStart || !setsWrap) return;
 
@@ -791,6 +817,11 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
     setRunning(true);
     clearChildren(results);
     records = [];
+    // Reset the baseline for the new run: until highlightOutliers() recomputes
+    // it at completion, there is no meaningful "most common length", and a value
+    // left over from the previous run would make "Hide baseline size" hide the
+    // wrong responses if the user applies the filter while this run is going.
+    baselineLen = null;
     if (summaryEl) window.KHackBar.UI.setText(summaryEl, '');
 
     var contentType = ctypeEl && ctypeEl.value ? ctypeEl.value : 'application/x-www-form-urlencoded';
@@ -904,9 +935,14 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
 
     setRunning(false);
     highlightOutliers();
+    // Keep any active size filter applied to the freshly finished run, so a
+    // filter set before/while the attack was running still narrows the list.
+    // Applied quietly: the completion line below reports the filter in its own
+    // words, so the filter must not write a status line that gets replaced.
+    if (isLengthFilterActive()) applyLengthFilter(true);
     var secs = ((Date.now() - startedAt) / 1000).toFixed(1);
     if (!stopped && !signal.aborted) {
-      window.KHackBar.UI.setText(status, '[+] ' + modeName + ' completed — ' + vectors.length + ' requests in ' + secs + 's.');
+      window.KHackBar.UI.setText(status, '[+] ' + modeName + ' completed — ' + vectors.length + ' requests in ' + secs + 's.' + lengthFilterNote());
       logAudit('intruder_completed', probeUrlFor(parsed), 'Completed ' + vectors.length + ' requests in ' + secs + 's');
     } else {
       window.KHackBar.UI.setText(status, '[!] Intruder stopped (' + completed + '/' + vectors.length + ' done).');
@@ -931,6 +967,7 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
       r.markSpan.textContent = '';
     });
     if (withLen.length === 0) {
+      baselineLen = null;
       if (summaryEl) window.KHackBar.UI.setText(summaryEl, '');
       return;
     }
@@ -942,6 +979,9 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
     Object.keys(counts).forEach(function (len) {
       if (counts[len] > modeCount) { modeCount = counts[len]; modeLen = parseInt(len, 10); }
     });
+    // Remember the baseline (most common) length so the size filter can offer
+    // a one-click "hide everything that looks like a plain failure" view.
+    baselineLen = modeLen;
 
     var outliers = withLen.filter(function (r) { return r.length !== modeLen; });
     outliers.forEach(function (r) {
@@ -1037,6 +1077,80 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
 
   function probeUrlFor(parsed) {
     return fillTemplate(parsed.urlTemplate, parsed.bases);
+  }
+
+  // ---- Response-size filter ----
+  // Read the current filter controls into a plain object.
+  function readLengthFilter() {
+    function numOf(el) {
+      if (!el) return null;
+      var raw = String(el.value == null ? '' : el.value).trim();
+      if (raw === '') return null;
+      var n = parseInt(raw, 10);
+      return isNaN(n) ? null : n;
+    }
+    var min = numOf(minLenEl);
+    var max = numOf(maxLenEl);
+    if (min != null && max != null && min > max) { var t = min; min = max; max = t; }
+    return {
+      min: min,
+      max: max,
+      hideBaseline: !!(hideBaselineEl && hideBaselineEl.checked),
+      baseline: baselineLen
+    };
+  }
+
+  // True when the user has narrowed the list in any way.
+  function isLengthFilterActive() {
+    return !!((minLenEl && String(minLenEl.value || '').trim() !== '') ||
+              (maxLenEl && String(maxLenEl.value || '').trim() !== '') ||
+              (hideBaselineEl && hideBaselineEl.checked));
+  }
+
+  // Apply the filter to the finished rows. Hidden rows stay in `records` (so
+  // sorting and the outlier summary keep working on the full result set) and
+  // are simply display:none. When `quiet` is true the status line is left
+  // alone, so a caller that is about to write its own message (the end-of-run
+  // "completed in Ns" line) does not have it overwritten a moment later.
+  function applyLengthFilter(quiet) {
+    if (!records.length) return;
+    var filter = readLengthFilter();
+    var hidden = 0;
+    records.forEach(function (r) {
+      var show = passesLengthFilter(r.length, filter);
+      r.row.style.display = show ? '' : 'none';
+      if (!show) hidden++;
+    });
+    if (quiet) return;
+    var shown = records.length - hidden;
+    var parts = [];
+    if (filter.min != null) parts.push('≥ ' + filter.min);
+    if (filter.max != null) parts.push('≤ ' + filter.max);
+    if (filter.hideBaseline) parts.push(filter.baseline == null ? 'baseline (none yet)' : '≠ baseline ' + filter.baseline);
+    var rule = parts.length ? ' [' + parts.join(', ') + ']' : '';
+    window.KHackBar.UI.setText(status, '[+] Showing ' + shown + '/' + records.length +
+      ' result(s)' + rule + (hidden ? ' — ' + hidden + ' hidden by size filter.' : '.'));
+  }
+
+  // Short suffix describing the current filter state for the end-of-run
+  // status line ('' when no filter narrows the list).
+  function lengthFilterNote() {
+    if (!isLengthFilterActive()) return '';
+    var filter = readLengthFilter();
+    var hidden = records.filter(function (r) {
+      return !passesLengthFilter(r.length, filter);
+    }).length;
+    return ' Showing ' + (records.length - hidden) + '/' + records.length +
+      ' result(s) after the size filter.';
+  }
+
+  // Clear every filter control and reveal all rows again.
+  function resetLengthFilter() {
+    if (minLenEl) minLenEl.value = '';
+    if (maxLenEl) maxLenEl.value = '';
+    if (hideBaselineEl) hideBaselineEl.checked = false;
+    records.forEach(function (r) { r.row.style.display = ''; });
+    window.KHackBar.UI.setText(status, '[+] Size filter cleared — showing all ' + records.length + ' result(s).');
   }
 
   // ---- Wire up controls ----
@@ -1197,6 +1311,10 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
     btnClear.onclick = function () {
       clearChildren(results);
       records = [];
+      // Drop the baseline too: it described the run that was just discarded, so
+      // keeping it would let "Hide baseline size" filter the next run by a
+      // length that no longer exists in the result set.
+      baselineLen = null;
       if (summaryEl) window.KHackBar.UI.setText(summaryEl, '');
       window.KHackBar.UI.setText(status, '[+] Results cleared.');
     };
@@ -1207,6 +1325,15 @@ window.KHackBar.Fuzzer.initIntruder = function (opts) {
   if (btnSortStatus) btnSortStatus.onclick = function () { sortResults('status'); };
   if (btnSortIdx) btnSortIdx.onclick = function () { sortResults('idx'); };
   if (btnSortGroup) btnSortGroup.onclick = function () { sortResults('group'); };
+
+  // Size filter controls — narrow the result list to interesting byte ranges.
+  // Wrapped so a DOM event object can never be passed as applyLengthFilter's
+  // `quiet` argument (an Event is truthy and would suppress the status line).
+  if (btnFilterApply) btnFilterApply.onclick = function () { applyLengthFilter(); };
+  if (btnFilterReset) btnFilterReset.onclick = function () { resetLengthFilter(); };
+  if (hideBaselineEl) hideBaselineEl.onchange = function () { applyLengthFilter(); };
+  if (minLenEl) minLenEl.onchange = function () { applyLengthFilter(); };
+  if (maxLenEl) maxLenEl.onchange = function () { applyLengthFilter(); };
 
   // ---- Generate CSRF PoC (Burp-style) ----
   function htmlEscapeAttr(s) {

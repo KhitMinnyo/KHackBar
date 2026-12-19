@@ -130,3 +130,76 @@ describe('fillTemplate: text with no placeholder tokens', () => {
     assert.equal(fillTemplate('no tokens here', []), 'no tokens here');
   });
 });
+
+// ============================================================
+// passesLengthFilter - the pure predicate behind the Intruder
+// response-size filter (min/max byte range + "hide baseline").
+// ============================================================
+const { passesLengthFilter } = window.KHackBar.Fuzzer;
+
+describe('passesLengthFilter: no filter', () => {
+  test('every known length passes an empty filter', () => {
+    assert.equal(passesLengthFilter(0, {}), true);
+    assert.equal(passesLengthFilter(1234, {}), true);
+    assert.equal(passesLengthFilter(1234, null), true);
+  });
+});
+
+describe('passesLengthFilter: min / max byte range', () => {
+  test('min is inclusive and excludes shorter responses', () => {
+    assert.equal(passesLengthFilter(499, { min: 500 }), false);
+    assert.equal(passesLengthFilter(500, { min: 500 }), true);
+    assert.equal(passesLengthFilter(501, { min: 500 }), true);
+  });
+
+  test('max is inclusive and excludes longer responses', () => {
+    assert.equal(passesLengthFilter(5001, { max: 5000 }), false);
+    assert.equal(passesLengthFilter(5000, { max: 5000 }), true);
+    assert.equal(passesLengthFilter(4999, { max: 5000 }), true);
+  });
+
+  test('a bounded range keeps only lengths inside it', () => {
+    const filter = { min: 100, max: 200 };
+    assert.equal(passesLengthFilter(99, filter), false);
+    assert.equal(passesLengthFilter(150, filter), true);
+    assert.equal(passesLengthFilter(201, filter), false);
+  });
+
+  test('a zero bound is honoured rather than treated as unset', () => {
+    assert.equal(passesLengthFilter(0, { min: 0, max: 10 }), true);
+    assert.equal(passesLengthFilter(0, { min: 1 }), false);
+  });
+});
+
+describe('passesLengthFilter: hide the baseline (most common) length', () => {
+  test('the baseline length is hidden when hideBaseline is on', () => {
+    assert.equal(passesLengthFilter(1000, { hideBaseline: true, baseline: 1000 }), false);
+  });
+
+  test('non-baseline lengths still pass while hiding the baseline', () => {
+    assert.equal(passesLengthFilter(1001, { hideBaseline: true, baseline: 1000 }), true);
+  });
+
+  test('nothing is hidden when the baseline is unknown', () => {
+    assert.equal(passesLengthFilter(1000, { hideBaseline: true, baseline: null }), true);
+  });
+
+  test('nothing is hidden when hideBaseline is off', () => {
+    assert.equal(passesLengthFilter(1000, { hideBaseline: false, baseline: 1000 }), true);
+  });
+
+  test('baseline and range combine: an outlier outside the range is still hidden', () => {
+    const filter = { min: 900, max: 1100, hideBaseline: true, baseline: 1000 };
+    assert.equal(passesLengthFilter(1000, filter), false);
+    assert.equal(passesLengthFilter(1050, filter), true);
+    assert.equal(passesLengthFilter(5000, filter), false);
+  });
+});
+
+describe('passesLengthFilter: unknown-length records are never dropped', () => {
+  test('null and undefined lengths always pass, even under a strict filter', () => {
+    const filter = { min: 10, max: 20, hideBaseline: true, baseline: 15 };
+    assert.equal(passesLengthFilter(null, filter), true);
+    assert.equal(passesLengthFilter(undefined, filter), true);
+  });
+});

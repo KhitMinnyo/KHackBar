@@ -1,8 +1,8 @@
 # 🎯 KHackBar — The Ultimate Web Security Auditor's Sidekick
 
-> **Built on Manifest V3** • Red Team Ready • Lightweight & Professional • **v3.0 Pro**
+> **Built on Manifest V3** • Red Team Ready • Lightweight & Professional • **v3.1 Pro**
 
-> 📄 Full version history: [CHANGELOG.md](CHANGELOG.md) — current release: **v3.0**
+> 📄 Full version history: [CHANGELOG.md](CHANGELOG.md) — current release: **v3.1**
 
 **KHackBar** is a modular, side-panel-based web security testing extension for Google Chrome. Designed for penetration testers, bug bounty hunters, and security researchers, it provides a comprehensive arsenal of payloads, encoders, request modifiers, and cookie manipulation tools — all within a sleek Red Team-themed interface. The extension follows a modular architecture where feature-specific logic is split into dedicated files, keeping the codebase maintainable and reducing the risk of large single-file bugs.
 
@@ -65,6 +65,11 @@ Built-in encoding/decoding tools that transform the **selected text** in the URL
 - **Reverse**
 
 ---
+
+## 🆕 What's New in v3.1
+
+### 📏 Intruder response-size filter
+A **Size filter** row sits under the Intruder sort buttons: type a **min**/**max** byte range and press **Apply filter** to show only the rows inside it, or tick **Hide baseline size** to drop every row whose length equals the most common (baseline) length — the fastest way to see the two or three responses that differ from a wall of identical failures. **Show all** clears the controls and reveals everything again. Reversed bounds (min above max) are swapped rather than matching nothing, rows with an unknown length are never hidden, and an active filter stays applied to the next run and is reported in the completion line.
 
 ## 🆕 What's New in v3.0
 
@@ -240,6 +245,8 @@ A configurable **Threads** control (1–50, default 10) runs many requests in pa
 
 ### 🔦 Response-length outlier highlighting
 On completion the Intruder finds the most common response length and highlights every response that differs with a `⭐ differs (±N bytes)` marker plus a summary line — the classic signal for username enumeration / login checks, where failures are byte-for-byte identical and the valid case stands out instantly. **Sort by length / status / original order** buttons surface it fast.
+
+The **Size filter** row below those buttons narrows the list further without discarding anything: enter a **min**/**max** byte range and **Apply filter**, or tick **Hide baseline size** to drop every row matching the most common length. Hidden rows are only `display:none` — they stay in the result set, so sorting and the outlier summary still work on the full run. **Show all** clears the controls.
 
 ### 📝 Generate CSRF PoC
 One click turns the Intruder's URL + body + method + content-type into a self-submitting HTML page (Burp-style). Form-urlencoded / multipart requests become an auto-submitting `<form>`; JSON/raw bodies become a credentialed `fetch()` PoC. **Copy**, **Download .html**, or **Open in new tab**.

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.1.0] — 2026-12-19
+
+### Added
+- Intruder response-size filter: a min/max byte range plus a "Hide baseline size"
+  checkbox, so the responses that differ from a wall of identical failures can be
+  isolated with one click. Hidden rows are kept in the result set (only
+  `display:none`), so sorting and the outlier summary still operate on the full run.
+  Reversed bounds are normalized, unknown-length rows are never hidden, and an
+  active filter is re-applied to the next run and reported in the completion line.
+
+---
+
 ## [3.0.0] — 2026-11-09
 
 ### Fixed
@@ -544,6 +556,8 @@ and a **Copy as sqlmap** export.
   execution, encoders/decoders, scope enforcement, and audit logging — all in a
   side-panel, Red Team-themed UI on Manifest V3.
 
+[3.1.0]: https://github.com/KhitMinnyo/KHackBar/releases/tag/v3.1
+[3.0.0]: https://github.com/KhitMinnyo/KHackBar/releases/tag/v3.0
 [2.11]: https://github.com/KhitMinnyo/KHackBar/releases/tag/v2.11
 [2.10]: https://github.com/KhitMinnyo/KHackBar/releases/tag/v2.10
 [2.9]: https://github.com/KhitMinnyo/KHackBar/releases/tag/v2.9

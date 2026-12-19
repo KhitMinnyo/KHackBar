@@ -678,6 +678,17 @@
     <button id="btn_intruder_sort_status" class="small-btn" style="font-size:9px; flex:0 0 auto;">Sort by status</button>
     <button id="btn_intruder_sort_idx" class="small-btn" style="font-size:9px; flex:0 0 auto;">Original order</button>
   </div>
+
+  <div style="display:flex; align-items:center; gap:4px; width:100%; margin-top:4px; flex-wrap:wrap;">
+    <span style="font-size:10px; color:#ef4444;">Size filter:</span>
+    <input type="number" id="intruder_min_len" placeholder="min" title="Hide responses shorter than this many bytes" style="flex:0 0 62px; background:#0a0a0a; color:#ef4444; border:1px solid #3f3f3f; padding:3px 5px; border-radius:4px; font-size:10px; outline:none; font-family:inherit;">
+    <input type="number" id="intruder_max_len" placeholder="max" title="Hide responses longer than this many bytes" style="flex:0 0 62px; background:#0a0a0a; color:#ef4444; border:1px solid #3f3f3f; padding:3px 5px; border-radius:4px; font-size:10px; outline:none; font-family:inherit;">
+    <button id="btn_intruder_filter_apply" class="small-btn" style="font-size:9px; flex:0 0 auto;" title="Show only rows whose response length falls inside this byte range">Apply filter</button>
+    <button id="btn_intruder_filter_reset" class="small-btn" style="font-size:9px; flex:0 0 auto;">Show all</button>
+    <label style="font-size:9px; color:#ef4444; display:flex; align-items:center; gap:3px; cursor:pointer;" title="Hide every row whose response length equals the most common (baseline) length">
+      <input type="checkbox" id="intruder_hide_baseline" style="cursor:pointer;"> Hide baseline size
+    </label>
+  </div>
   <div id="intruder_summary" style="width:100%; font-size:10px; color:#22c55e; margin:2px 0;"></div>
   <div id="intruder_results" style="width:100%; background:#0a0a0a; border:1px solid #3f3f3f; border-radius:4px; padding:6px; max-height:340px; overflow-y:auto; font-size:12.5px; line-height:1.5; font-family:inherit; white-space:pre-wrap; word-break:break-all;"></div>
   </div>
